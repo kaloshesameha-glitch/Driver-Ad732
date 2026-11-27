@@ -1,0 +1,84 @@
+name: Build Turnip Driver for Pad 7 (Adreno 732)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-turnip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build python3-mako pkg-config bison flex libwayland-dev libx11-dev zip unzip wget ccache glslang-tools
+
+      - name: Download Android NDK r27
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27-linux.zip
+          unzip -q android-ndk-r27-linux.zip
+          echo "NDK_PATH=$PWD/android-ndk-r27" >> $GITHUB_ENV
+
+      - name: Clone Latest Mesa Source
+        run: |
+          git clone https://gitlab.freedesktop.org/mesa/mesa.git --depth 1
+
+      - name: Create Cross-Compilation File
+        run: |
+          cat <<EOF > mesa/android-aarch64.txt
+          [binaries]
+          c = ['ccache', '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang']
+          cpp = ['ccache', '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++']
+          ar = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+          strip = '$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+
+          [built-in options]
+          c_args = ['-O3', '-march=armv8.2-a+dotprod+fp16', '-fno-semantic-interposition']
+          cpp_args = ['-O3', '-march=armv8.2-a+dotprod+fp16', '-fno-semantic-interposition']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          EOF
+
+      - name: Configure and Compile Mesa Turnip
+        working-directory: mesa
+        run: |
+          meson setup build-android \
+            --cross-file android-aarch64.txt \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=34 \
+            -Dandroid-stub=true \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=kgsl \
+            -Db_lto=true \
+            -Dbuildtype=release
+          ninja -C build-android
+
+      - name: Package AdrenoTools Driver
+        run: |
+          mkdir -p driver_pkg
+          cp mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so driver_pkg/vulkan.ad0732.so
+          cat <<EOF > driver_pkg/meta.json
+          {
+            "schemaVersion": 1,
+            "name": "Turnip Gaming A732 (Pad 7)",
+            "description": "Optimized Mesa Turnip for Snapdragon 7+ Gen 3",
+            "author": "Custom-Pad7",
+            "packageVersion": "1",
+            "vendor": "Mesa",
+            "driverVersion": "Latest-Git",
+            "minApi": 30,
+            "libraryName": "vulkan.ad0732.so"
+          }
+          EOF
+          cd driver_pkg
+          zip -r ../Turnip_Pad7_Adreno732_Gaming.zip vulkan.ad0732.so meta.json
+
+      - name: Upload Driver Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Turnip_Pad7_Adreno732_Gaming
+          path: Turnip_Pad7_Adreno732_Gaming.zip
